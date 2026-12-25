@@ -5,13 +5,14 @@ import * as T from './trainer.js';
 import { Board, badgeSVG, miniBoard, parseFen } from './board.js';
 import { pieceSVG } from './pieces.js';
 import { Game } from './game.js';
-import { setSound, unlock, play as sound } from './sound.js';
+import { setSound, unlock, play as sound, soundFor, TONES, VOLUMES } from './sound.js';
+import { STORIES } from '../data/stories.js';
 
 const { openings } = buildBook();
 const byId = new Map(openings.map((o) => [o.id, o]));
 let state = load();
 const save = () => persist(state);
-setSound(state.settings.sound);
+setSound(state.settings);
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view'), tabs = $('#tabs'), sheet = $('#sheet');
 const recent = [];            // zuletzt gespielte Varianten
@@ -29,6 +30,7 @@ const I = {
   target: '<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 3a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm0 3.200a2.800 2.800 0 1 0 0 5.600 2.800 2.800 0 0 0 0-5.600z" fill-rule="evenodd"/>',
   sound: '<path d="M4 9.500h3.500L12.500 5v14l-5-4.500H4z"/><path d="M15.500 9a4.500 4.500 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   mute: '<path d="M4 9.500h3.500L12.500 5v14l-5-4.500H4z"/><path d="M16 9.500l5 5m0-5l-5 5" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/>',
+  book: '<path d="M12 6.500C9.500 4.700 6.500 4.300 3 5v13.500c3.500-.7 6.500-.3 9 1.500 2.500-1.800 5.500-2.200 9-1.500V5c-3.500-.7-6.500-.3-9 1.500zm0 0V20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
   share: '<path d="M12 15V4M8 7.500 12 3.500l4 4M7 11H5.500v9.500h13V11H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${I[n]}</svg>`;
@@ -87,6 +89,7 @@ function home() {
       <div class="goal"><span>Heute ${Math.min(today, T.DAILY_GOAL)} von ${T.DAILY_GOAL} Runden</span><div class="pips">${Array.from({ length: T.DAILY_GOAL }, (_, i) => `<i class="${i < today ? 'on' : ''}"></i>`).join('')}</div></div>
     </section>
     ${weak ? `<button class="card row" ${act('drill')}><span class="rowic red">${icon('target')}</span><span class="grow"><b>Schwachstellen</b><small>${plural(weak, 'Stellung wackelt', 'Stellungen wackeln')} noch</small></span>${icon('fwd')}</button>` : ''}
+    ${openings.filter((o) => !state.story[o.id]).map((o) => storyRow(o)).join('')}
     <h3>Deine Eröffnungen</h3>
     ${openings.map((o) => {
       const p = T.openingProgress(state, o);
@@ -95,6 +98,7 @@ function home() {
     }).join('')}`);
 }
 
+const storyRow = (o) => `<button class="card row" ${act('story', o.id)}><span class="rowic brown">${icon('book')}</span><span class="grow"><b>Geschichte: ${STORIES[o.id].title}</b><small>So merkst du dir ${o.name}</small></span>${icon('fwd')}</button>`;
 function opening(op) {
   const p = T.openingProgress(state, op), next = T.nextNewLine(state, op), pool = poolOf(op);
   show(`
@@ -107,10 +111,13 @@ function opening(op) {
         <button ${act('pool', `${op.id}:learned`)} aria-pressed="${pool === 'learned'}" ${p.learned < 2 ? 'disabled' : ''}>Gelernte (${p.learned})</button>
         <button ${act('pool', `${op.id}:all`)} aria-pressed="${pool === 'all'}">Alle (${p.total})</button></div>
     </section>
+    ${storyRow(op)}
+    <button class="card row" ${act('quiz', op.id)}><span class="rowic blue">${icon('target')}</span><span class="grow"><b>Plan-Quiz</b><small>${(() => { const n = STORIES[op.id].quiz.filter((q) => state.plans[q.id]).length; return `${n} von ${STORIES[op.id].quiz.length} Plänen erkannt`; })()}</small></span>${icon('fwd')}</button>
     <h3>4 Merksätze</h3>
     <ol class="card rules">${op.rules.map((r) => `<li>${r}</li>`).join('')}</ol>
-    ${op.chapters.map((c) => `<h3>${c.name}<small>${c.sub}</small></h3><div class="card list">${op.lines.filter((l) => l.chapter === c.id).map((l) => lineRow(l)).join('')}</div>`).join('')}`);
+    ${op.chapters.map((c) => `<h3>${c.name}<small>${c.sub}</small></h3><div class="card list">${picture(op.id, c.id)}${op.lines.filter((l) => l.chapter === c.id).map((l) => lineRow(l)).join('')}</div>`).join('')}`);
 }
+const picture = (op, ch) => { const c = STORIES[op].chapters[ch]; return `<div class="picture"><b>${c.title}</b><p>${c.sense}</p><p class="hook">${c.hook}</p></div>`; };
 function lineRow(l) {
   const m = T.mastery(state, l), learned = T.isLearned(state, l);
   const status = !learned ? (l.tier === 1 ? 'Neu · wichtig' : 'Neu') : m >= 0.95 ? 'Sitzt' : T.dueKeys(state, l).length ? 'Auffrischen' : 'Gelernt';
@@ -137,6 +144,8 @@ function stats() {
     }).join('')}</div><button class="btn green big" ${act('drill')}>Schwachstellen üben</button>` : '<p class="card empty">Noch keine. Hier landen Züge, die du falsch hattest.</p>'}
     <h3>Einstellungen</h3>
     <div class="card list"><button class="line" ${act('sound')} role="switch" aria-checked="${state.settings.sound}">${icon(state.settings.sound ? 'sound' : 'mute')}<span class="grow"><b>Töne</b></span><i class="switch"></i></button>
+    ${state.settings.sound ? `<div class="setrow"><small>Klang der Figuren – antippen zum Anhören</small><div class="seg three" role="group" aria-label="Klang">${Object.entries(TONES).map(([id, t]) => `<button ${act('tone', id)} aria-pressed="${state.settings.tone === id}">${t.name}</button>`).join('')}</div>
+    <small>Lautstärke</small><div class="seg three" role="group" aria-label="Lautstärke">${Object.keys(VOLUMES).map((v) => `<button ${act('vol', v)} aria-pressed="${state.settings.vol === v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>` : ''}
     <button class="line" ${act('reset')}><span class="grow"><b class="danger">Lernstand löschen</b></span></button></div>`);
 }
 
@@ -206,7 +215,12 @@ function start(kind, line, opt = {}) {
   game = new Game({ line, phase, start: from, state, save, analysis: ANALYSIS, ui });
   if (from) ui.say({ title: 'Den Anfang kennst du schon', text: 'Wir starten beim ersten neuen Zug.', mood: 'teach' });
   else ui.say({ title: phase === 'show' ? 'Schau auf den Pfeil und spiel mit' : 'Jetzt aus dem Kopf', text: phase === 'practice' ? `Der Computer wählt zufällig. Du spielst ${op.color === 'w' ? 'Weiß' : 'Schwarz'}.` : line.name, mood: 'teach' });
-  ui.status('wait'); game.begin();
+  ui.status('wait');
+  if (phase === 'show' && !state.met[line.chapter]) {
+    ui.moves(game); board.setFlip(op.color === 'b'); board.setPosition(line.plies[from].before);
+    return openSheet(`<div class="medal">${badgeSVG('book')}</div><h2>${STORIES[op.id].chapters[line.chapter].title}</h2><div class="plan">${STORIES[op.id].chapters[line.chapter].sense}</div><div class="plan"><b>Dein Merkbild</b>${STORIES[op.id].chapters[line.chapter].hook}</div><button class="btn green big" ${act('begin')}>Variante lernen</button>`);
+  }
+  game.begin();
 }
 function startRandom(op) {
   const lines = poolOf(op) === 'learned' ? op.lines.filter((l) => T.isLearned(state, l)) : op.lines;
@@ -238,6 +252,81 @@ function drillStep() {
   ui.status('wait'); game.begin();
 }
 
+/* ---------- Geschichte und Plan-Quiz ---------- */
+function stage(op, title, sub) {
+  document.body.classList.add('playing');
+  show(`
+    <div class="pbar"><button class="iconbtn" ${act('quit')} aria-label="Zurück">${icon('back')}</button><div class="ptitle"><b>${title}</b><small>${sub}</small></div><button class="iconbtn" ${act('sound')} aria-label="Ton">${icon(state.settings.sound ? 'sound' : 'mute')}</button></div>
+    <div class="coach" aria-live="polite"><span class="face">${pieceSVG('n', op.color)}</span><div class="bubble"></div></div>
+    <div id="board"></div><div class="foot"></div>`, 'play stage');
+  board = new Board($('#board'), { onMove() {} });
+  board.setFlip(op.color === 'b');
+}
+const GOLD = 'rgba(255,170,0,.9)';
+const pointers = (a = []) => a.map((m) => ({ from: m.slice(0, 2), to: m.slice(2), color: GOLD }));
+/** Stellung nach `ply` Halbzügen zeigen; liegt sie vor uns, die Züge einzeln abspielen. */
+async function showPly(line, ply, animate) {
+  const token = run.token = {}, P = line.plies;
+  let i = animate ? run.at : ply;
+  board.clear(); board.setPosition(i ? P[i - 1].after : P[0].before);
+  while (i < ply) {
+    await new Promise((r) => setTimeout(r, 380));
+    if (run?.token !== token) return false;
+    board.play(P[i], P[i].after); board.lastMove(P[i]); sound(soundFor(P[i].san)); i++;
+  }
+  if (ply) board.lastMove(P[ply - 1]);
+  run.at = ply; run.shown = line.id;
+  if (animate) await new Promise((r) => setTimeout(r, 220));
+  return run?.token === token;
+}
+function startStory(op) {
+  game?.stop(); game = null; closeSheet();
+  run = { kind: 'story', op, i: 0, at: 0, shown: '' };
+  stage(op, STORIES[op.id].title, `Die Geschichte zu ${op.name}`); storyStep(0);
+}
+async function storyStep(d) {
+  const S = STORIES[run.op.id].scenes; run.i += d;
+  if (run.i >= S.length) {
+    state.story[run.op.id] = true; save(); sound('done');
+    return openSheet(`<div class="medal">${badgeSVG('good')}</div><h2>${STORIES[run.op.id].title}</h2><p>${STORIES[run.op.id].short}</p><div class="plan"><b>Woher kommt der Name?</b>${STORIES[run.op.id].origin}</div><button class="btn green big" ${act('quiz', run.op.id)}>Gleich testen: Plan-Quiz</button><button class="btn grey big" ${act('quit')}>Fertig</button>`);
+  }
+  const s = S[run.i], line = run.op.lineById.get(s.line);
+  ui.say({ title: s.title, text: s.text, mood: 'teach' });
+  $('.foot').innerHTML = `<div class="dots" aria-label="Bild ${run.i + 1} von ${S.length}">${S.map((_, i) => `<i class="${i <= run.i ? 'on' : ''}"></i>`).join('')}</div><div class="pair"><button class="btn grey" ${act('scene', -1)} ${run.i ? '' : 'disabled'}>Zurück</button><button class="btn green" ${act('scene', 1)}>${run.i === S.length - 1 ? 'Fertig' : 'Weiter'}</button></div>`;
+  view.dataset.scene = run.i;
+  const ok = await showPly(line, s.ply, d > 0 && run.shown === s.line && run.at < s.ply);
+  if (ok) { board.arrow(pointers(s.arrows)); board.mark(s.squares || null); }
+}
+function startQuiz(op) {
+  game?.stop(); game = null; closeSheet();
+  run = { kind: 'quiz', op, i: 0, ok: 0, at: 0, items: T.quizRound(state, STORIES[op.id].quiz) };
+  quizStep();
+}
+function quizStep() {
+  const { op, items, i } = run, { q, options } = items[i], line = op.lineById.get(q.line), last = line.plies[q.ply - 1];
+  stage(op, 'Plan-Quiz', `Frage ${i + 1} von ${items.length} · ${op.name}`);
+  showPly(line, q.ply, false); run.done = false;
+  ui.say({ opp: `${op.color === 'w' ? 'Schwarz' : 'Weiß'} hat gerade <b>${T.de(last.san)}</b> gespielt.`, title: 'Was ist dein Plan?', mood: 'ask' });
+  view.dataset.quiz = q.id;
+  $('.foot').innerHTML = `<div class="answers">${options.map((o) => `<button ${act('answer', o.id)}>${o.plan}</button>`).join('')}</div>`;
+}
+function answer(id) {
+  if (run.done) return; run.done = true;
+  const { q } = run.items[run.i], next = run.op.lineById.get(q.line).plies[q.ply], ok = id === q.id;
+  if (ok) run.ok++;
+  state.plans[q.id] = ok; save(); sound(ok ? 'move' : 'wrong');
+  for (const b of document.querySelectorAll('.answers button')) { b.disabled = true; b.classList.add(b.dataset.arg === q.id ? 'right' : b.dataset.arg === id ? 'wrong' : 'dim'); }
+  board.arrow([{ from: next.from, to: next.to, color: 'rgba(155,199,0,.9)' }]);
+  ui.say({ title: ok ? 'Richtig!' : `Unser Plan beginnt mit ${T.de(next.san)}`, text: q.why || STORIES[run.op.id].chapters[q.chapter].hook, mood: ok ? 'good' : 'bad' });
+  $('.answers').insertAdjacentHTML('beforeend', `<button class="btn green" ${act('quiznext')}>${run.i + 1 < run.items.length ? 'Weiter' : 'Ergebnis'}</button>`);
+}
+function quizNext() {
+  if (++run.i < run.items.length) return quizStep();
+  T.countRound(state); save(); sound('done');
+  const all = run.ok === run.items.length;
+  openSheet(`<div class="medal">${badgeSVG(all ? 'good' : 'book')}</div><h2>${run.ok} von ${run.items.length} Plänen erkannt</h2><p>${all ? 'Stark! Wer den Plan kennt, findet auch den Zug.' : 'Die falschen Fragen kommen beim nächsten Mal zuerst.'}</p><button class="btn ${all ? 'grey' : 'green'} big" ${act('quiz', run.op.id)}>Noch eine Runde</button><button class="btn ${all ? 'green' : 'grey'} big" ${act('quit')}>Fertig</button>`);
+}
+
 function finished(g) {
   if (g.phase === 'show') { // sofort abfragen – das macht den Lerneffekt
     return openSheet(`<div class="medal">${badgeSVG('book')}</div><h2>Gesehen!</h2><p>Jetzt spielst du die gleiche Variante aus dem Kopf.</p><button class="btn green big" ${act('recall')}>Ohne Hilfe spielen</button>`);
@@ -260,6 +349,7 @@ function finished(g) {
     <h2>${errs ? 'Geschafft!' : 'Fehlerfrei!'}</h2><p class="vname">${g.line.name}</p>
     ${pct === null ? '' : `<div class="score"><b>${pct} %</b><span>${g.clean} von ${tested} Zügen gewusst</span></div>`}
     ${errs ? `<div class="missed">Merke dir: ${[...new Set(g.missed.map((p) => `${g.num(g.line.plies.indexOf(p))}${T.de(p.san)}`))].map((s) => `<b>${s}</b>`).join(' ')}</div>` : ''}
+    <div class="plan"><b>Dein Merkbild: ${STORIES[g.line.opening].chapters[g.line.chapter].title}</b>${STORIES[g.line.opening].chapters[g.line.chapter].hook}</div>
     <div class="plan"><b>So geht es weiter</b>${g.line.plan}</div>
     ${errs ? `<button class="btn green big" ${act('again')}>Gleich noch einmal</button>${more}` : more || `<button class="btn green big" ${act('quit')}>Fertig</button>`}
     ${errs || run.source !== 'single' ? `<button class="btn grey big" ${act('quit')}>Fertig</button>` : ''}`);
@@ -279,17 +369,30 @@ const actions = {
   random(id) { startRandom(byId.get(id)); },
   pool(v) { const [id, p] = v.split(':'); state.settings.pool[id] = p; save(); const y = view.scrollTop; render(); view.scrollTop = y; },
   restart() { if (run.kind === 'drill') return; const phase = game.phase; start(phase === 'practice' ? 'practice' : 'learn', run.line, { phase, source: run.source }); },
+  begin() { state.met[run.line.chapter] = true; save(); closeSheet(); game.begin(); },
+  story(id) { startStory(byId.get(id)); },
+  scene(d) { if (run.i + +d >= 0) storyStep(+d); },
+  quiz(id) { startQuiz(byId.get(id)); },
+  answer, quiznext: quizNext,
+  tone(id) { choose('tone', id); },
+  vol(id) { choose('vol', id); },
   hint() { game.hint(); },
   step(d) { game.step(+d); },
   sound() {
-    state.settings.sound = !state.settings.sound; setSound(state.settings.sound); save();
+    state.settings.sound = !state.settings.sound; setSound(state.settings); save();
     if (run) $('.pbar [data-act=sound]').innerHTML = icon(state.settings.sound ? 'sound' : 'mute');
     else { const y = view.scrollTop; render(); view.scrollTop = y; }
   },
   reset() { openSheet(`<h2>Lernstand löschen?</h2><p>Alle gelernten Varianten und deine Serie sind dann weg.</p><button class="btn red big" ${act('wipe')}>Ja, löschen</button><button class="btn grey big" ${act('closeSheet')}>Abbrechen</button>`); $('.look', sheet).remove(); },
-  wipe() { state = T.emptyState(); recent.length = 0; save(); setSound(true); closeSheet(); render(); },
+  wipe() { state = T.emptyState(); recent.length = 0; save(); setSound(state.settings); closeSheet(); render(); },
   closeSheet, look() { sheet.classList.add('peek'); sheet.addEventListener('pointerdown', () => sheet.classList.remove('peek'), { once: true }); },
 };
+/** Klang wählen und gleich vorspielen: ein Zug, dann ein Schlagen. */
+function choose(key, id) {
+  state.settings[key] = id; save(); setSound(state.settings);
+  const y = view.scrollTop; render(); view.scrollTop = y;
+  sound('move'); setTimeout(() => sound('capture'), 420);
+}
 const findLine = (id) => openings.map((o) => o.lineById.get(id)).find(Boolean);
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;

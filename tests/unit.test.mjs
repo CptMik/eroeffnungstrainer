@@ -5,6 +5,7 @@ import { buildBook } from '../js/book.js';
 import { Chess } from '../vendor/chess.js';
 import ANALYSIS from '../data/analysis.js';
 import * as T from '../js/trainer.js';
+import { STORIES } from '../data/stories.js';
 import { build } from '../tools/build-sw.mjs';
 
 const { openings, problems } = buildBook();
@@ -72,6 +73,36 @@ test('Serie zählt Tage und übersteht einen noch offenen Tag', () => {
   const s = T.emptyState();
   T.countRound(s, NOW - 2 * DAY); T.countRound(s, NOW - DAY); assert.equal(T.streak(s, NOW), 2);
   T.countRound(s, NOW); assert.equal(T.streak(s, NOW), 3); assert.equal(T.streak(s, NOW + 2 * DAY), 0);
+});
+test('Geschichten: jedes Kapitel hat ein Bild, Stellungen und Pfeile stimmen', () => {
+  for (const o of openings) {
+    const s = STORIES[o.id];
+    assert.deepEqual(Object.keys(s.chapters), o.chapters.map((c) => c.id));
+    for (const x of s.scenes) {
+      const P = o.lineById.get(x.line).plies; assert.ok(x.ply <= P.length, x.title);
+      const c = new Chess(x.ply ? P[x.ply - 1].after : P[0].before);
+      for (const a of x.arrows || []) {
+        // Pfeil startet bei einer eigenen Figur oder zeigt den eben gespielten Zug
+        const last = x.ply && P[x.ply - 1]; assert.ok(c.get(a.slice(0, 2))?.color === o.color || (last && last.from + last.to === a), `${x.title} ${a}`);
+      }
+    }
+  }
+});
+test('Plan-Quiz: Spieler ist am Zug, der Plan nennt den Repertoirezug, Antworten eindeutig', () => {
+  for (const o of openings) {
+    const { quiz, chapters } = STORIES[o.id];
+    assert.equal(new Set(quiz.map((q) => q.plan)).size, quiz.length);
+    for (const q of quiz) {
+      const next = o.lineById.get(q.line).plies[q.ply]; assert.ok(next.mine, q.id);
+      assert.ok(q.plan.includes(T.de(next.san).replace(/[+#]/, '')) , `${q.id}: ${T.de(next.san)} fehlt in "${q.plan}"`);
+      assert.ok(q.why || chapters[q.chapter], q.id);
+    }
+    const s = T.emptyState(); s.plans[quiz[9].id] = false;
+    for (let i = 0; i < 200; i++) {
+      const r = T.quizRound(s, quiz); assert.equal(r.length, 6); assert.ok(r.some((x) => x.q === quiz[9]));
+      for (const x of r) { assert.equal(new Set(x.options).size, 3); assert.ok(x.options.includes(x.q)); }
+    }
+  }
 });
 test('Deutsche Notation', () => { assert.equal(T.de('Nxc7+'), 'Sxc7+'); assert.equal(T.de('O-O-O'), '0-0-0'); assert.equal(T.de('bxc3'), 'bxc3'); assert.equal(T.de('Bb4+'), 'Lb4+'); });
 test('Offline-Datei sw.js ist aktuell (sonst: npm run build)', () => assert.equal(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), build()));

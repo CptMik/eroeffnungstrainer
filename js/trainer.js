@@ -5,7 +5,7 @@ export const INTERVALS = [0, 10 * MIN, 1 * DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 *
 export const SOLID = 4; // ab dieser Stufe "sitzt" ein Zug
 export const DAILY_GOAL = 5;
 
-export const emptyState = () => ({ v: 1, pos: {}, lines: {}, days: {}, lastOpening: '', settings: { sound: true, pool: {} } });
+export const emptyState = () => ({ v: 1, pos: {}, lines: {}, days: {}, lastOpening: '', story: {}, met: {}, plans: {}, settings: { sound: true, tone: 'hell', vol: 'mittel', pool: {} } });
 
 /** Ergebnis eines Zuges merken. ok = ohne Hilfe im ersten Versuch richtig. */
 export function record(state, key, ok, now = Date.now()) {
@@ -80,6 +80,14 @@ export function weakPositions(state, openings, limit = 12) {
     .filter((p) => p.stat && p.stat.w > 0 && p.stat.b < 3)
     .sort((a, b) => a.stat.b - b.stat.b || b.stat.w / (b.stat.r + 1) - a.stat.w / (a.stat.r + 1))
     .slice(0, limit);
+}
+
+/** Fragen fürs Plan-Quiz: zuletzt falsche zuerst, dann neue, Rest zufällig. Antworten gemischt. */
+export function quizRound(state, items, count = 6, rng = Math.random) {
+  const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const rank = (q) => (state.plans[q.id] === false ? 0 : state.plans[q.id] === undefined ? 1 : 2);
+  const picked = shuffle(items).sort((a, b) => rank(a) - rank(b)).slice(0, count);
+  return shuffle(picked).map((q) => ({ q, options: shuffle([q, ...shuffle(items.filter((x) => x !== q)).slice(0, 2)]) }));
 }
 
 export const dayId = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };

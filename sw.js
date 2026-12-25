@@ -1,5 +1,5 @@
 // Automatisch erzeugt von tools/build-sw.mjs
-const CACHE = 'eroeffnung-ee07618db8f3';
+const CACHE = 'eroeffnung-0f5adac040c5';
 const FILES = [
  "./",
  "index.html",
@@ -7,6 +7,7 @@ const FILES = [
  "css/app.css",
  "data/analysis.js",
  "data/repertoire.js",
+ "data/stories.js",
  "icons/icon-180.png",
  "icons/icon-192.png",
  "icons/icon-512.png",

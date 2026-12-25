@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { buildBook } from '../js/book.js';
+import { STORIES } from '../data/stories.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { openings } = buildBook();
 const lineOf = (id) => openings.flatMap((o) => o.lines).find((l) => l.id === id);
@@ -34,7 +35,7 @@ async function xy(p, sq, flip) {
   return [b.x + (x + 0.5) * s, b.y + (y + 0.5) * s];
 }
 const tap = async (p, sq, flip) => p.touchscreen.tap(...await xy(p, sq, flip));
-async function ready(p) { await p.waitForFunction(() => document.querySelector('#view').dataset.status === 'play' || !document.querySelector('#sheet').hidden); return p.evaluate(() => document.querySelector('#sheet').hidden); }
+async function ready(p) { await p.evaluate(() => document.querySelector('[data-act=begin]')?.click()); await p.waitForFunction(() => document.querySelector('#view').dataset.status === 'play' || !document.querySelector('#sheet').hidden); return p.evaluate(() => document.querySelector('#sheet').hidden); }
 const cur = (p) => p.evaluate(() => ({ ...document.querySelector('#view').dataset }));
 const shown = (p) => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#board .piece')].map((n) => { const m = n.style.transform.match(/(-?\d+)%, ?(-?\d+)%/); return [`${m[1] / 100},${m[2] / 100}`, n.dataset.p]; })));
 function expected(fen, flip) { const o = {}; fen.split(' ')[0].split('/').forEach((r, y) => { let x = 0; for (const c of r) if (/\d/.test(c)) x += +c; else { o[flip ? `${7 - x},${7 - y}` : `${x},${y}`] = (c === c.toLowerCase() ? 'b' : 'w') + c.toLowerCase(); x++; } }); return o; }
@@ -148,6 +149,42 @@ const tests = {
       await p.context().close();
     }));
   }])),
+  'Geschichte, Plan-Quiz, Merkbild und Klang': async () => {
+    for (const [w, h, screen, top] of [[402, 874, 874, 62], [375, 762, 812, 50]]) {
+      const p = await open({ w, h, iphone: { screen, top } });
+      const fits = async (what) => { await p.waitForTimeout(30); const m = await p.evaluate(() => { const b = document.querySelector('.bubble'); return [b.scrollHeight - b.clientHeight, document.querySelector('.foot').getBoundingClientRect().bottom]; }); assert.ok(m[0] <= 1, `${what} (${w}): Text abgeschnitten ${m[0]}`); assert.ok(m[1] <= h + 0.5, `${what}: Knöpfe ${m[1]} > ${h}`); };
+      for (const o of openings) {
+        const S = STORIES[o.id]; await act(p, 'tab', 'home'); await act(p, 'story', o.id);
+        for (const [i, s] of S.scenes.entries()) {
+          await p.waitForFunction(([i, n]) => +document.querySelector('#view').dataset.scene === i && document.querySelectorAll('.arrows path').length === n, [i, s.arrows?.length || 0]);
+          await p.waitForTimeout(60); await fits(s.title);
+          const P = o.lineById.get(s.line).plies; await p.waitForFunction((n) => document.querySelectorAll('#board .piece').length === n, (s.ply ? P[s.ply - 1].after : P[0].before).split(' ')[0].replace(/[^a-z]/gi, '').length);
+          if (i === 3) { await act(p, 'scene', '-1'); await act(p, 'scene', '1'); }
+          await act(p, 'scene', '1');
+        }
+        assert.match(await p.innerText('#sheet'), /Woher kommt der Name/); await act(p, 'quiz');
+        for (let i = 0; i < 6; i++) {
+          const id = await p.evaluate(() => document.querySelector('#view').dataset.quiz); await fits(id);
+          await p.evaluate(([id, good]) => [...document.querySelectorAll('.answers button')].find((b) => (b.dataset.arg === id) === good).click(), [id, i > 0]);
+          await fits(id + ' Antwort'); assert.match(await p.innerText('.bubble'), i ? /Richtig/ : /Unser Plan beginnt/); await act(p, 'quiznext');
+        }
+        assert.match(await p.innerText('#sheet'), /5 von 6/); await act(p, 'quit');
+      }
+      assert.equal(await p.locator('[data-act=story]').count(), 0, 'gesehene Geschichte bleibt auf der Startseite');
+      // Merkbild erscheint nur beim ersten Lernen eines Kapitels; schnelles Abbrechen stört nichts
+      await act(p, 'tab', 'caro'); await act(p, 'learn', 'k1'); assert.match(await p.innerText('#sheet'), /Falltür/); await playOut(p); await act(p, 'quit');
+      await act(p, 'learn', 'k2'); assert.ok(!await p.isVisible('[data-act=begin]')); await act(p, 'quit');
+      await act(p, 'story', 'caro'); await act(p, 'scene', '1'); await act(p, 'quit'); await p.waitForTimeout(100); assert.ok(await p.isVisible('.opbox'));
+      await act(p, 'tab', 'stats'); await act(p, 'tone', 'dunkel'); await act(p, 'vol', 'leise'); await p.reload(); await p.waitForSelector('#tabs button'); await act(p, 'tab', 'stats');
+      assert.deepEqual(await p.locator('.seg.three [aria-pressed=true]').allInnerTexts(), ['Holz dunkel', 'Leise']);
+      await p.context().close();
+    }
+  },
+  'Alter Lernstand bleibt nach dem Update erhalten': async () => {
+    const p = await open({ seed: { v: 1, pos: {}, lines: { k1: { runs: 1, learned: true } }, days: {}, lastOpening: 'caro', settings: { sound: true, pool: {} } } });
+    await act(p, 'tab', 'caro'); assert.match(await p.innerText('.opbox'), /1 von 24 gelernt/); await act(p, 'quiz', 'caro'); await act(p, 'quit');
+    await act(p, 'tab', 'stats'); assert.equal(await p.locator('.seg.three [aria-pressed=true]').count(), 2); await p.context().close();
+  },
   'Offline nach dem ersten Start': async () => {
     const p = await open({ sw: 'allow' }); await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForFunction(() => navigator.serviceWorker.controller);
     await p.context().setOffline(true); await p.reload(); await p.waitForSelector('.hero'); await act(p, 'go'); await ready(p); await move(p);
