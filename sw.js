@@ -1,5 +1,5 @@
 // Automatisch erzeugt von tools/build-sw.mjs
-const CACHE = 'eroeffnung-0bc73a9430da';
+const CACHE = 'eroeffnung-ee07618db8f3';
 const FILES = [
  "./",
  "index.html",

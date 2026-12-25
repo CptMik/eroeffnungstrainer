@@ -53,11 +53,17 @@ function render() {
 }
 
 const installed = () => window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-// iOS meldet installierten Apps die Höhe ohne Statusleiste, zeichnet aber bis zum Rand.
+// Installierte Apps mit durchsichtiger Statusleiste sind auf manchen iPhones unten zu kurz:
+// Die Fläche endet um die Höhe der Statusleiste über dem Rand, und iOS schneidet dort ab.
+// Darum nie über innerHeight hinaus zeichnen. Nur der Abstand zum Home-Balken entfällt dann.
 function fitHeight() {
-  const gap = screen.height - innerHeight, root = document.documentElement.style;
-  const short = /iPhone/.test(navigator.userAgent) && installed() && innerWidth === screen.width && gap > 0 && gap <= 100;
-  if (short) root.setProperty('--app-h', `${screen.height}px`); else root.removeProperty('--app-h');
+  const probe = document.createElement('i');
+  probe.style.cssText = 'position:fixed;visibility:hidden;padding-top:env(safe-area-inset-top)';
+  document.body.append(probe);
+  const top = parseFloat(getComputedStyle(probe).paddingTop) || 0;
+  probe.remove();
+  const gap = screen.height - innerHeight;
+  document.documentElement.classList.toggle('short', installed() && innerHeight > innerWidth && top > 0 && gap >= 30);
 }
 for (const ev of ['resize', 'orientationchange', 'pageshow']) addEventListener(ev, fitHeight);
 fitHeight();
@@ -154,8 +160,8 @@ const ui = {
     const ok = feedback ? `<p class="ok">${badgeSVG('good')}<span><b>${feedback.title}</b> ${feedback.text}</span></p>` : '';
     const c = $('.coach'); c.dataset.mood = title ? mood : 'good';
     $('.bubble').innerHTML = `${ok}${opp ? `<p class="opp-said">${opp}</p>` : ''}${title ? `<p class="ask"><b>${title}</b>${text ? `<span>${text}</span>` : ''}</p>` : ''}`;
-    const el = $('.bubble'); el.classList.remove('tight');
-    if (el.scrollHeight > el.clientHeight + 1) el.classList.add('tight');
+    const el = $('.bubble'); el.classList.remove('tight', 'tiny');
+    for (const c of ['tight', 'tiny']) if (el.scrollHeight > el.clientHeight + 1) el.classList.add(c);
     el.scrollTop = 0;
   },
   moves(g) {

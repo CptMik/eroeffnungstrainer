@@ -125,24 +125,26 @@ const tests = {
       await p.context().close();
     }
   },
-  // Als App meldet iOS die Höhe ohne Statusleiste. Der Inhalt muss trotzdem bis unten reichen.
-  ...Object.fromEntries([['iPhone 18', 402, 874, 62], ['iPhone mini', 375, 812, 50]].map(([name, w, full, top]) => [`Installiert auf ${name}: Knöpfe unten, jeder Text ganz sichtbar`, async () => {
+  // iOS zeigt nichts unterhalb von innerHeight. Alles muss darin liegen, in beiden Arten der Statusleiste.
+  ...Object.fromEntries([['iPhone 18, alt installiert', 402, 812, 874, 62], ['iPhone 18, neu installiert', 402, 812, 874, 0], ['iPhone mini, alt installiert', 375, 762, 812, 50]].map(([name, w, h, full, top]) => [`${name}: Knöpfe sichtbar, jeder Text ganz lesbar`, async () => {
     const all = openings.flatMap((o) => o.lines);
     await Promise.all([0, 1].map(async (k) => {
-      const p = await open({ w, h: full - top, iphone: { screen: full, top } }), cut = [];
-      const check = async () => { const m = await p.evaluate(() => { const b = document.querySelector('.bubble'); return [b.scrollHeight - b.clientHeight, b.innerText]; }); if (m[0] > 1) cut.push(m.join(' ')); };
-      assert.equal(Math.round(await p.evaluate(() => document.querySelector('#tabs').getBoundingClientRect().bottom)), full);
+      const p = await open({ w, h, iphone: { screen: full, top } }), cut = [];
+      const inside = async (sel) => { const v = await p.evaluate((s) => [...document.querySelectorAll(s)].map((n) => n.getBoundingClientRect().bottom), sel); assert.ok(v.length && v.every((y) => y <= h + 0.5), `${sel} ragt raus: ${v} > ${h}`); return h - Math.max(...v); };
+      await inside('#tabs, #tabs span');
       for (const l of all.filter((_, i) => i % 2 === k)) {
         for (const a of ['show', 'recall']) {
           if (a === 'show') { await act(p, 'tab', l.opening); await act(p, 'learn', l.id); } else await act(p, 'recall');
-          while (await ready(p)) { await check(); await move(p); }
+          while (await ready(p)) {
+            const m = await p.evaluate(() => { const b = document.querySelector('.bubble'); return [b.scrollHeight - b.clientHeight, b.innerText]; }); if (m[0] > 1) cut.push(m.join(' '));
+            await move(p);
+          }
         }
-        await act(p, 'quit');
+        await p.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished.catch(() => {})))); await inside('#sheet .btn'); await act(p, 'quit');
       }
       assert.deepEqual(cut, []);
-      await act(p, 'tab', 'caro'); await act(p, 'repeat', undefined); await ready(p);
-      const t = await p.evaluate(() => [...document.querySelectorAll('.tools, .tools span')].map((n) => n.getBoundingClientRect().bottom));
-      assert.equal(Math.round(t[0]), full); assert.ok(full - t[1] >= 22 && full - t[1] <= 36, `Beschriftung ${full - t[1]} über dem Rand`);
+      await act(p, 'tab', 'caro'); await act(p, 'repeat'); await ready(p);
+      const d = await inside('.tools, .tools span'); assert.ok(d <= 1); await inside('.tools span');
       await p.context().close();
     }));
   }])),
