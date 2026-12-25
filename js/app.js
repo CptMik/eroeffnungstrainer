@@ -53,6 +53,14 @@ function render() {
 }
 
 const installed = () => window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+// iOS meldet installierten Apps die Höhe ohne Statusleiste, zeichnet aber bis zum Rand.
+function fitHeight() {
+  const gap = screen.height - innerHeight, root = document.documentElement.style;
+  const short = /iPhone/.test(navigator.userAgent) && installed() && innerWidth === screen.width && gap > 0 && gap <= 100;
+  if (short) root.setProperty('--app-h', `${screen.height}px`); else root.removeProperty('--app-h');
+}
+for (const ev of ['resize', 'orientationchange', 'pageshow']) addEventListener(ev, fitHeight);
+fitHeight();
 function installHint() {
   if (installed() || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return '';
   return `<div class="card install">${icon('share')}<p><b>Zuerst installieren</b>Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Übe danach nur über das Symbol. Dein Lernstand hier wird nicht übernommen.</p></div>`;
@@ -146,7 +154,9 @@ const ui = {
     const ok = feedback ? `<p class="ok">${badgeSVG('good')}<span><b>${feedback.title}</b> ${feedback.text}</span></p>` : '';
     const c = $('.coach'); c.dataset.mood = title ? mood : 'good';
     $('.bubble').innerHTML = `${ok}${opp ? `<p class="opp-said">${opp}</p>` : ''}${title ? `<p class="ask"><b>${title}</b>${text ? `<span>${text}</span>` : ''}</p>` : ''}`;
-    $('.bubble').scrollTop = 0;
+    const el = $('.bubble'); el.classList.remove('tight');
+    if (el.scrollHeight > el.clientHeight + 1) el.classList.add('tight');
+    el.scrollTop = 0;
   },
   moves(g) {
     const upto = g.view ?? g.idx, el = $('.moves');
@@ -283,6 +293,7 @@ document.addEventListener('pointerdown', unlock, { capture: true });
 document.addEventListener('pointerup', unlock, { capture: true });
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !run) render(); });
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!run) location.reload(); }); // neue Version sofort zeigen, aber nie mitten in der Runde
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 render();

@@ -17,11 +17,13 @@ await new Promise((r) => server.on('listening', r));
 const URL_ = `http://localhost:${server.address().port}/`;
 const browser = await chromium.launch();
 const errors = [];
-async function open({ w = 402, h = 874, fast = true, sw = 'block', seed } = {}) {
-  const c = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true, serviceWorkers: sw });
+async function open({ w = 402, h = 874, fast = true, sw = 'block', seed, iphone } = {}) {
+  const c = await browser.newContext({ viewport: { width: w, height: h }, ...(iphone && { userAgent: 'Mozilla/5.0 (iPhone)', screen: { width: w, height: iphone.screen } }), hasTouch: true, isMobile: true, serviceWorkers: sw });
   if (fast) await c.addInitScript(() => { const s = window.setTimeout; window.setTimeout = (f, ms, ...a) => s(f, ms / 25, ...a); });
   if (seed) await c.addInitScript((v) => { if (!localStorage.length) localStorage.setItem('eroeffnungstrainer.v1', v); }, JSON.stringify(seed));
+  if (iphone) await c.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   const p = await c.newPage();
+  if (iphone) await (await c.newCDPSession(p)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top: iphone.top, bottom: 34 } });
   p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await p.goto(URL_); await p.waitForSelector('#tabs button');
   return p;
@@ -123,6 +125,27 @@ const tests = {
       await p.context().close();
     }
   },
+  // Als App meldet iOS die Höhe ohne Statusleiste. Der Inhalt muss trotzdem bis unten reichen.
+  ...Object.fromEntries([['iPhone 18', 402, 874, 62], ['iPhone mini', 375, 812, 50]].map(([name, w, full, top]) => [`Installiert auf ${name}: Knöpfe unten, jeder Text ganz sichtbar`, async () => {
+    const all = openings.flatMap((o) => o.lines);
+    await Promise.all([0, 1].map(async (k) => {
+      const p = await open({ w, h: full - top, iphone: { screen: full, top } }), cut = [];
+      const check = async () => { const m = await p.evaluate(() => { const b = document.querySelector('.bubble'); return [b.scrollHeight - b.clientHeight, b.innerText]; }); if (m[0] > 1) cut.push(m.join(' ')); };
+      assert.equal(Math.round(await p.evaluate(() => document.querySelector('#tabs').getBoundingClientRect().bottom)), full);
+      for (const l of all.filter((_, i) => i % 2 === k)) {
+        for (const a of ['show', 'recall']) {
+          if (a === 'show') { await act(p, 'tab', l.opening); await act(p, 'learn', l.id); } else await act(p, 'recall');
+          while (await ready(p)) { await check(); await move(p); }
+        }
+        await act(p, 'quit');
+      }
+      assert.deepEqual(cut, []);
+      await act(p, 'tab', 'caro'); await act(p, 'repeat', undefined); await ready(p);
+      const t = await p.evaluate(() => [...document.querySelectorAll('.tools, .tools span')].map((n) => n.getBoundingClientRect().bottom));
+      assert.equal(Math.round(t[0]), full); assert.ok(full - t[1] >= 22 && full - t[1] <= 36, `Beschriftung ${full - t[1]} über dem Rand`);
+      await p.context().close();
+    }));
+  }])),
   'Offline nach dem ersten Start': async () => {
     const p = await open({ sw: 'allow' }); await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForFunction(() => navigator.serviceWorker.controller);
     await p.context().setOffline(true); await p.reload(); await p.waitForSelector('.hero'); await act(p, 'go'); await ready(p); await move(p);
